@@ -2,6 +2,13 @@
 
 This project attempts to adhere to [Semantic Versioning](http://semver.org).
 
+## strsimd 0.11.1
+
+- Speed up Levenshtein distance for long ASCII strings with four staggered
+  64-bit blocks. For near matches, use a bounded search that returns the
+  exact distance or falls back to the full calculation.
+- Update the repository URL to `robjtede/strsimd`.
+
 ## strsimd 0.11.0
 
 - Fork `strsim` 0.11.1 as `strsimd`. The minimum Rust version is 1.89.

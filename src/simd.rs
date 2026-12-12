@@ -4,6 +4,8 @@ use fearless_simd::{dispatch, prelude::*, u32x16, u8x16, u8x64, Level};
 
 use super::{generic_levenshtein, StringWrapper};
 
+mod levenshtein;
+
 pub(super) fn hamming(a: &[u8], b: &[u8]) -> usize {
     dispatch!(Level::new(), simd => mismatches(simd, a, b))
 }
@@ -50,6 +52,10 @@ pub(super) fn edit_distance<const OSA: bool>(a: &str, b: &str) -> usize {
     }
 
     let level = Level::new();
+    if !OSA && a.len().min(b.len()) >= 128 && a.is_ascii() && b.is_ascii() {
+        return dispatch!(level, simd => levenshtein::distance(simd, a.as_bytes(), b.as_bytes()));
+    }
+
     if !OSA && level.is_fallback() {
         return generic_levenshtein(&StringWrapper(a), &StringWrapper(b));
     }
@@ -278,6 +284,45 @@ struct Edge {
     swap: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Block {
+    positive: u64,
+    negative: u64,
+}
+
+impl Block {
+    // The left edge has only positive vertical differences.
+    const INITIAL: Self = Self {
+        positive: u64::MAX,
+        negative: 0,
+    };
+
+    // Update the vertical differences and return the horizontal masks
+    // plus the zero-cost candidates for the next OSA transposition.
+    #[inline(always)]
+    fn advance(&mut self, matches: u64, carry_pos: u64, carry_neg: u64) -> (u64, u64, u64) {
+        let vertical = matches | self.negative;
+        let eq = matches | carry_neg;
+
+        // Addition propagates matches through runs of positive bits.
+        let propagated = ((eq & self.positive).wrapping_add(self.positive) ^ self.positive) | eq;
+        let zero = propagated | self.negative;
+        let plus = self.negative | !(propagated | self.positive);
+        let minus = self.positive & propagated;
+
+        let shifted = (plus << 1) | carry_pos;
+        self.positive = (minus << 1) | carry_neg | !(vertical | shifted);
+        self.negative = shifted & vertical;
+
+        (plus, minus, zero)
+    }
+
+    fn add_to(&self, score: &mut usize, mask: u64) {
+        *score += (self.positive & mask).count_ones() as usize;
+        *score -= (self.negative & mask).count_ones() as usize;
+    }
+}
+
 // Myers' bit-vector algorithm. Each bit represents one row of the edit matrix.
 // SIMD comparisons produce the match bits for a whole block of rows at once.
 #[inline(always)]
@@ -309,9 +354,7 @@ fn distance<S: Simd, V: SimdBase<S>, const OSA: bool>(
         let pattern = padded::<S, V>(simd, rows);
         let last = 1u64 << (rows.len() - 1);
 
-        // The left edge has only positive vertical differences.
-        let mut positive = u64::MAX;
-        let mut negative = 0u64;
+        let mut block = Block::INITIAL;
         let mut prev_matches = 0;
         let mut prev_zero = 0;
 
@@ -328,29 +371,17 @@ fn distance<S: Simd, V: SimdBase<S>, const OSA: bool>(
                 matches |= swaps;
             }
 
-            let vertical = matches | negative;
-            let carry_neg = u64::from(edge.delta < 0);
-            let carry_pos = u64::from(edge.delta > 0);
-
-            // Addition propagates matches through runs of positive bits.
-            let eq = matches | carry_neg;
-            let propagated = ((eq & positive).wrapping_add(positive) ^ positive) | eq;
-            prev_zero = propagated | negative;
-            let plus = negative | !(propagated | positive);
-            let minus = positive & propagated;
-
+            let (plus, minus, zero) = block.advance(
+                matches,
+                u64::from(edge.delta > 0),
+                u64::from(edge.delta < 0),
+            );
+            prev_zero = zero;
             edge.delta = i8::from(plus & last != 0) - i8::from(minus & last != 0);
-
-            let plus = (plus << 1) | carry_pos;
-            let minus = (minus << 1) | carry_neg;
-            positive = minus | !(vertical | plus);
-            negative = plus & vertical;
         }
 
         // Follow the right edge down to the last real row. Ignore padding.
-        let mask = last | (last - 1);
-        distance += (positive & mask).count_ones() as usize;
-        distance -= (negative & mask).count_ones() as usize;
+        block.add_to(&mut distance, last | (last - 1));
     }
 
     distance

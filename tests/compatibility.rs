@@ -241,3 +241,65 @@ fn repeated_bigrams_at_simd_limit() {
         }
     }
 }
+
+fn compare_levenshtein(a: &str, b: &str) {
+    let expected = strsim::levenshtein(a, b);
+    let normalized = strsim::normalized_levenshtein(a, b).to_bits();
+
+    for (x, y) in [(a, b), (b, a)] {
+        assert_eq!(strsimd::levenshtein(x, y), expected);
+        assert_eq!(strsimd::normalized_levenshtein(x, y).to_bits(), normalized);
+    }
+}
+
+#[test]
+fn long_levenshtein_blocks() {
+    // Exercise partial blocks, multiple stripes and the full ASCII alphabet.
+    for len in [
+        127, 128, 129, 191, 192, 193, 255, 256, 257, 319, 320, 321, 511, 512, 513, 769,
+    ] {
+        let a = (0..len)
+            .map(|i| char::from((i % 128) as u8))
+            .collect::<String>();
+        let b = (0..len)
+            .map(|i| char::from(((i * 13 + 1) % 128) as u8))
+            .collect::<String>();
+
+        compare_levenshtein(&a, &b);
+        compare_levenshtein(&a, &b[..127.min(len)]);
+        compare_levenshtein(&a, &b[..128.min(len)]);
+    }
+}
+
+#[test]
+fn long_levenshtein_edits() {
+    for len in [511, 512, 513, 640, 1024, 4096] {
+        if cfg!(debug_assertions) && len > 640 {
+            continue;
+        }
+
+        let a = "ACGTAGCT".chars().cycle().take(len).collect::<String>();
+        let limit = len / 128;
+
+        // Both outer characters differ, so trimming leaves the full span.
+        for count in [limit - 1, limit, limit + 1] {
+            let mut b = a.clone();
+            for i in 0..count {
+                let pos = i * (len - 1) / (count - 1);
+                b.replace_range(pos..=pos, "X");
+            }
+
+            compare_levenshtein(&a, &b);
+        }
+
+        let mut b = a.clone();
+        b.remove(64);
+        b.insert(256, 'X');
+        compare_levenshtein(&format!("🦀Z{a}Yé"), &format!("🦀X{b}Wé"));
+
+        // The length difference alone reaches or exceeds the search limit.
+        for gap in [limit, limit + 1] {
+            compare_levenshtein(&a, &format!("X{a}{}", "Y".repeat(gap - 1)));
+        }
+    }
+}

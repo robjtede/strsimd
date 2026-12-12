@@ -25,7 +25,8 @@ There are also generic versions of the functions for non-string inputs.
 | Metric | SIMD operation |
 | --- | --- |
 | Hamming | Count different bytes in equal-length ASCII strings. Use character iteration for other inputs. |
-| Levenshtein and optimal string alignment | Compare up to 64 ASCII characters or 16 Unicode scalar values per block and update the distance with bit operations. |
+| Levenshtein | Skip matching prefixes and suffixes. For long ASCII inputs, scan matching runs during a bounded search and use four staggered 64-bit blocks for the full calculation. |
+| Optimal string alignment and other Levenshtein inputs | Compare up to 64 ASCII characters or 16 Unicode scalar values per block and update the distance with bit operations. |
 | Jaro and Jaro-Winkler | Search blocks for the first unused match in each character's window. |
 | Damerau-Levenshtein | Skip common prefixes and suffixes. The unrestricted edit calculation is scalar. |
 | Sørensen-Dice | Match pairs of adjacent characters in short strings. Use a hash table for long inputs. |
@@ -104,7 +105,9 @@ with `strsim` 0.11.1. The tests compare floating-point results bit for bit.
 Debug builds run a smaller set of input pairs.
 
 Run `cargo bench --bench levenshtein` to compare `strsimd` with `strsim` 0.11.1
-using Divan. Input preparation takes place outside the timed section.
+using Divan. The `ScatteredEdits` cases change 4, 32 or 33 characters in
+4,096 bytes to test both sides of the search limit. Input preparation takes
+place outside the timed section.
 Run `cargo bench --bench benches` to compare the other metrics on short strings,
 ASCII, Unicode and strings with common prefixes and suffixes.
 

@@ -1,6 +1,6 @@
 [package]
 name = "strsimd"
-version = "0.11.0"
+version = "0.11.1"
 authors = ["Danny Guo <danny@dannyguo.com>", "maxbachmann <oss@maxbachmann.de>"]
 description = """
 SIMD-accelerated string similarity metrics and edit distances.
@@ -10,7 +10,7 @@ license = "MIT"
 rust-version = "1.89"
 readme = "README.md"
 keywords = ["string", "similarity", "Hamming", "Levenshtein", "Jaro"]
-repository = "https://github.com/robjtede/strsim-rs"
+repository = "https://github.com/robjtede/strsimd"
 exclude = ["/.github", "/dev"]
 categories = ["text-processing"]
 
